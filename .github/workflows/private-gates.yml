@@ -81,7 +81,7 @@ jobs:
 
       - name: Look for a completed QianDao gate
         id: main-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ci-markers/main
           key: private-qian-dao-${{ steps.revisions.outputs.main_sha }}
@@ -89,7 +89,7 @@ jobs:
 
       - name: Look for a completed extension gate
         id: extension-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ci-markers/extension
           key: private-qian-dao-extension-${{ steps.revisions.outputs.extension_sha }}
@@ -411,7 +411,7 @@ jobs:
           mkdir -p ci-markers
           printf '%s\n' "${{ needs.resolve.outputs.main_sha }}" > ci-markers/main
       - name: Cache the tested commit
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ci-markers/main
           key: private-qian-dao-${{ needs.resolve.outputs.main_sha }}
@@ -456,7 +456,7 @@ jobs:
           mkdir -p ci-markers
           printf '%s\n' "${{ needs.resolve.outputs.extension_sha }}" > ci-markers/extension
       - name: Cache the tested commit
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ci-markers/extension
           key: private-qian-dao-extension-${{ needs.resolve.outputs.extension_sha }}

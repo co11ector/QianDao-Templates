@@ -1074,3 +1074,26 @@ def test_sync_workflow_installs_every_imported_test_dependency():
     ).read_text(encoding="utf-8")
 
     assert "python -m pip install --quiet pytest jinja2" in workflow
+
+
+@pytest.mark.parametrize(
+    "name", ("sync-upstream.yml", "private-gates.yml")
+)
+def test_workflows_pin_actions_to_commit_shas(name):
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / name
+    ).read_text(encoding="utf-8")
+
+    references = [
+        line.strip().split("uses:", 1)[1].strip().split()[0]
+        for line in workflow.splitlines()
+        if line.strip().startswith(("uses: actions/", "- uses: actions/"))
+    ]
+    assert references
+    for reference in references:
+        revision = reference.split("@", 1)[1]
+        assert len(revision) == 40, reference
+        assert all(character in "0123456789abcdef" for character in revision), reference
