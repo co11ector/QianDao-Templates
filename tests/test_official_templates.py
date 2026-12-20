@@ -491,22 +491,15 @@ def test_hdduck_last_signin_time_uses_a_date_only_pattern():
         "<h1>您今天已经签到过了或者签到时间还未开始</h1>"
         '上次签到时间：<font color="#888">2026-10-22 09:11</font>'
     )
-    signed_today = next(
-        item
-        for item in document[0]["rule"]["extract_variables"]
-        if item["name"] == "signed_today"
-    )
     final_success = document[-1]["rule"]["success_asserts"][0]
 
-    signed_match = rendered_rule_pattern(signed_today["re"]).search(html)
-    success_match = rendered_rule_pattern(
+    success_pattern = rendered_rule_pattern(
         final_success["re"],
         account_uid="42",
-    ).search(html)
+    )
 
-    assert signed_match is not None, path
-    assert signed_match.group(1) == "您今天已经签到过了", path
-    assert success_match is not None, path
+    assert success_pattern.search(html) is not None, path
+    assert success_pattern.search(html.replace("2026-10-22", "2026-10-21")) is None, path
 
 
 def test_discuz_formhash_extraction_uses_a_dynamic_page_link():
@@ -796,3 +789,242 @@ def test_koolcenter_matches_the_current_discourse_session_contract():
             if assertion["from"] == "status"
         ]
         assert status_failures == [{"re": "^404$", "from": "status"}], path
+
+
+def test_koolcenter_logs_the_verified_username():
+    path, document = local_templates()["koolcenter-daily-login"]
+    session_step = document[-2]
+    log_step = document[-1]
+    extraction = next(
+        item
+        for item in session_step["rule"]["extract_variables"]
+        if item["name"] == "username"
+    )
+    match = rendered_rule_pattern(extraction["re"]).search(
+        '{"id":42,"username":"fixture-user","trust_level":1}'
+    )
+
+    assert match is not None, path
+    assert match.group(1) == "fixture-user", path
+    assert log_step["request"]["url"] == "api://util/unicode", path
+    assert any(
+        item["name"] == "__log__" for item in log_step["rule"]["extract_variables"]
+    ), path
+
+
+def test_every_local_template_exposes_a_log_value():
+    for slug, (path, document) in local_templates().items():
+        names = {
+            item.get("name")
+            for step in document
+            for item in (step.get("rule") or {}).get("extract_variables", [])
+        }
+
+        assert "__log__" in names, (slug, path)
+
+
+def test_local_templates_do_not_keep_unused_extracted_variables():
+    for slug, (path, document) in local_templates().items():
+        names = {
+            item["name"]
+            for step in document
+            for item in (step.get("rule") or {}).get("extract_variables", [])
+            if item.get("name") and item["name"] != "__log__"
+        }
+        stripped = json.loads(json.dumps(document))
+        for step in stripped:
+            rule = step.get("rule")
+            if isinstance(rule, dict) and "extract_variables" in rule:
+                rule["extract_variables"] = []
+        text = json.dumps(stripped, ensure_ascii=False)
+        unused = sorted(
+            name
+            for name in names
+            if re.search(
+                r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])",
+                text,
+            )
+            is None
+        )
+
+        assert not unused, (slug, path, unused)
+
+
+def test_local_templates_do_not_send_transport_or_static_client_hint_headers():
+    forbidden = {
+        "host",
+        "connection",
+        "content-length",
+        "sec-ch-ua",
+        "sec-ch-ua-mobile",
+        "sec-ch-ua-platform",
+    }
+    for slug, (path, document) in local_templates().items():
+        for index, step in enumerate(document):
+            for header in (step.get("request") or {}).get("headers") or []:
+                name = str(header.get("name") or "").casefold()
+
+                assert name not in forbidden, (slug, path, index, name)
+
+
+def test_local_templates_only_send_absolute_origin_values():
+    for slug, (path, document) in local_templates().items():
+        for step in document:
+            for header in (step.get("request") or {}).get("headers") or []:
+                if str(header.get("name") or "").casefold() != "origin":
+                    continue
+                value = str(header.get("value") or "")
+                parsed = urlsplit(value)
+
+                assert parsed.scheme in {"http", "https"} and parsed.netloc, (
+                    slug,
+                    path,
+                    value,
+                )
+
+
+def test_local_templates_use_the_canonical_impersonation_header():
+    for slug, (path, document) in local_templates().items():
+        for step in document:
+            for header in (step.get("request") or {}).get("headers") or []:
+                name = str(header.get("name") or "").casefold()
+
+                assert name != "x-qd-impersonate", (slug, path)
+                if name == "x-qiandao-impersonate":
+                    assert str(header.get("value") or "") in {"chrome", "edge"}, (
+                        slug,
+                        path,
+                    )
+
+
+def test_chiphell_credit_extraction_matches_current_discuz_markup():
+    path, document = local_templates()["chiphell-daily-login"]
+    html = (
+        '<ul class="creditl mtm bbda cl">'
+        '<li class="xi1 cl"> <em> 邪恶指数: </em>1351  &nbsp; </li> '
+        "<li><em> 门户文章: </em>0 </li> "
+        '<li class="cl"><em>积分: </em>1399 <span class="xg1">'
+        "( 总积分= (门户文章 + 1) × (发帖数 / 5 + 邪恶指数) )</span></li>"
+        "</ul>"
+    )
+    extraction = {
+        item["name"]: item for item in document[1]["rule"]["extract_variables"]
+    }
+    points = rendered_rule_pattern(extraction["points"]["re"]).search(html)
+    evil_points = rendered_rule_pattern(extraction["evil_points"]["re"]).search(html)
+
+    assert points is not None and points.group(1) == "1399", path
+    assert evil_points is not None and evil_points.group(1) == "1351", path
+
+
+def test_bilibili_origin_values_match_a_real_page_host():
+    path, document = local_templates()["bilibili-daily-suite"]
+    for step in document:
+        url = str(step["request"].get("url") or "")
+        if not url.startswith(("http://", "https://")):
+            continue
+        request_host = urlsplit(url).hostname
+        for header in step["request"].get("headers") or []:
+            if str(header.get("name") or "").casefold() != "origin":
+                continue
+            value = str(header.get("value") or "")
+            origin_host = urlsplit(value).hostname
+
+            assert origin_host in {request_host, "www.bilibili.com"}, (
+                path,
+                value,
+                url,
+            )
+
+
+def test_ithome_requires_real_success_and_logs_the_api_message():
+    path, document = local_templates()["ithome"]
+    success_patterns = [
+        rendered_rule_pattern(item["re"])
+        for item in document[0]["rule"]["success_asserts"]
+    ]
+    failed_patterns = [
+        rendered_rule_pattern(item["re"])
+        for item in document[0]["rule"]["failed_asserts"]
+        if item["from"] == "content"
+    ]
+
+    def accepted(body):
+        return any(p.search(body) for p in success_patterns) and not any(
+            p.search(body) for p in failed_patterns
+        )
+
+    assert accepted('{"ok":1,"msg":"签到成功","coin":5}'), path
+    assert accepted('{"ok":0,"msg":"今日已签到","coin":0}'), path
+    assert not accepted('{"ok":0,"msg":"请登录","coin":0}'), path
+    assert not accepted('{"ok":0,"msg":"系统繁忙"}'), path
+    assert not accepted('{"ok":1,"msg":"请登录"}'), path
+
+    extraction = next(
+        item
+        for item in document[0]["rule"]["extract_variables"]
+        if item["name"] == "sign_msg"
+    )
+    match = rendered_rule_pattern(extraction["re"]).search(
+        '{"ok":1,"msg":"签到成功"}'
+    )
+    assert match is not None and match.group(1) == "签到成功", path
+
+    log_step = document[-1]
+    assert log_step["request"]["url"] == "api://util/unicode", path
+    assert any(
+        item["name"] == "__log__" for item in log_step["rule"]["extract_variables"]
+    ), path
+
+
+def test_10001_guidance_requires_a_non_empty_cookie_pair():
+    path, document = local_templates()["10001-daily-login"]
+    comment = document[0]["comment"]
+
+    assert "Cookie 变量可以留空" not in comment, path
+    assert "不能留空" in comment and "必须成对" in comment, path
+
+
+def test_bookmarkmars_rejects_login_and_challenge_pages():
+    path, document = local_templates()["bookmarkmars-daily-login"]
+    rule = document[0]["rule"]
+    success = rendered_rule_pattern(rule["success_asserts"][0]["re"])
+    failed = [
+        rendered_rule_pattern(item["re"])
+        for item in rule["failed_asserts"]
+        if item["from"] == "content"
+    ]
+    html = (
+        '<a href="/web/logout">退出</a>'
+        '<div id="about-info">'
+        '<div class="row basic-info"><div>用户名：tester</div></div>'
+        "</div>"
+    )
+
+    assert success.search(html), path
+    assert not any(pattern.search(html) for pattern in failed), path
+    for page in (
+        '<a href="/web/login">登录</a>',
+        "<title>Just a moment...</title>",
+        "请登录后继续",
+    ):
+        assert any(pattern.search(page) for pattern in failed), (path, page)
+
+
+def test_ptshare_keeps_the_unencrypted_transport_warning():
+    path, document = local_templates()["ptshare-daily-signin"]
+
+    assert "未加密" in document[0]["comment"], path
+
+
+def test_published_local_templates_match_local_sources_byte_for_byte():
+    published = published_templates()
+    for slug, (local_path, _document) in local_templates().items():
+        assert slug in published, slug
+        published_path, _published_document = published[slug]
+
+        assert published_path.read_bytes() == local_path.read_bytes(), (
+            slug,
+            local_path,
+            published_path,
+        )
