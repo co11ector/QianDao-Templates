@@ -1003,12 +1003,34 @@ def test_bookmarkmars_rejects_login_and_challenge_pages():
 
     assert success.search(html), path
     assert not any(pattern.search(html) for pattern in failed), path
+    normal_page_with_cloudflare_assets = (
+        '<a href="/web/logout">退出</a>'
+        '<div id="about-info">'
+        '<div class="row basic-info"><div>用户名：tester</div></div>'
+        '<script src="/cdn-cgi/scripts/rocket-loader.min.js"></script>'
+        '<a href="/cdn-cgi/l/email-protection">邮箱保护</a>'
+        "</div>"
+    )
+    assert success.search(normal_page_with_cloudflare_assets), path
+    assert not any(
+        pattern.search(normal_page_with_cloudflare_assets) for pattern in failed
+    ), path
     for page in (
         '<a href="/web/login">登录</a>',
         "<title>Just a moment...</title>",
         "请登录后继续",
     ):
         assert any(pattern.search(page) for pattern in failed), (path, page)
+
+
+def test_local_templates_do_not_use_bare_cdn_cgi_challenge_marker():
+    for slug, (path, document) in local_templates().items():
+        for step in document:
+            for assertion in (step.get("rule") or {}).get("failed_asserts", []):
+                pattern = str(assertion.get("re") or "")
+                assert (
+                    re.search(r"(?<![/\w])cdn-cgi(?![/\w])", pattern) is None
+                ), (slug, path, pattern)
 
 
 def test_ptshare_keeps_the_unencrypted_transport_warning():
