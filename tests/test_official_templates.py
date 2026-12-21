@@ -1033,6 +1033,16 @@ def test_local_templates_do_not_use_bare_cdn_cgi_challenge_marker():
                 ), (slug, path, pattern)
 
 
+def test_published_templates_do_not_use_bare_cdn_cgi_challenge_marker():
+    for slug, (path, document) in published_templates().items():
+        for step in document:
+            for assertion in (step.get("rule") or {}).get("failed_asserts", []):
+                pattern = str(assertion.get("re") or "")
+                assert (
+                    re.search(r"(?<![/\w])cdn-cgi(?![/\w])", pattern) is None
+                ), (slug, path, pattern)
+
+
 def test_ptshare_keeps_the_unencrypted_transport_warning():
     path, document = local_templates()["ptshare-daily-signin"]
 
