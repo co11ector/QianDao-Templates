@@ -737,6 +737,12 @@ def _canonical_document_bytes(document) -> bytes:
     return (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
+def _write_utf8_lf(path: Path, text: str) -> None:
+    """Write deterministic UTF-8 with LF even when the sync runs on Windows."""
+
+    path.write_bytes(text.encode("utf-8"))
+
+
 def validate_published_tree(root: Path, minimum_templates: int = 0) -> dict:
     """Validate the generated public tree without trusting its index or embedded bodies."""
     root = Path(root)
@@ -978,8 +984,9 @@ def normalise(source: Path, target: Path, local_root=None) -> dict:
     else:
         index["har"] = list(stored_by_name.values())
 
-    (target / "tpls_history.json").write_text(
-        json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    _write_utf8_lf(
+        target / "tpls_history.json",
+        json.dumps(index, ensure_ascii=False, indent=2) + "\n",
     )
 
     structure_rows = [
@@ -1114,8 +1121,9 @@ def normalise(source: Path, target: Path, local_root=None) -> dict:
         "同步后这里也会跟着更新。",
         "- **分类不合适 / 模板已失效 / 其他建议**：同样提 issue 说明即可。",
     ]
-    (target / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    (target / "CATEGORIES.md").write_text(
+    _write_utf8_lf(target / "README.md", "\n".join(lines) + "\n")
+    _write_utf8_lf(
+        target / "CATEGORIES.md",
         "\n".join(
             [
                 "# 分类规则",
@@ -1130,7 +1138,6 @@ def normalise(source: Path, target: Path, local_root=None) -> dict:
             + ["| `%s/` | %s |" % (key, CATEGORY_LABELS[key]) for key in CATEGORY_ORDER]
         )
         + "\n",
-        encoding="utf-8",
     )
     return report
 

@@ -79,6 +79,23 @@ def test_templates_are_sorted_into_categories(tmp_path):
     assert any("ghost.har" in item for item in report["skipped"])
 
 
+def test_generated_outputs_use_lf_line_endings(tmp_path):
+    root = build_upstream(tmp_path)
+    target = tmp_path / "out"
+
+    normalize.normalise(root, target, local_root=tmp_path / "local")
+
+    for path in (
+        target / "tpls_history.json",
+        target / "README.md",
+        target / "CATEGORIES.md",
+        target / "templates" / "forum" / "s1-forum.har",
+    ):
+        data = path.read_bytes()
+        assert b"\r" not in data, path
+        assert data.endswith(b"\n"), path
+
+
 def test_a_case_collision_reads_the_exact_committed_source(tmp_path):
     source = tmp_path / "upstream"
     source.mkdir()
