@@ -278,8 +278,12 @@ def test_52pojie_completed_state_does_not_repeat_apply_and_post_check_fails_clos
     assert re.search(success, logged_in_idle, re.S), path
     assert re.search(success, still_available, re.S) is None, path
 
-    failed = " ".join(item["re"] for item in post_apply["failed_asserts"])
-    assert re.search(failed, "<html>WZWS-RAY challenge</html>", re.S), path
+    assert any(
+        rendered_rule_pattern(item["re"]).search(
+            "<html>WZWS-RAY challenge</html>"
+        )
+        for item in post_apply["failed_asserts"]
+    ), path
 
     for index in (2, 3):
         status = document[index]["rule"]["success_asserts"][0]
@@ -636,13 +640,11 @@ def test_discuz_login_and_structural_challenge_pages_still_fail_closed():
     for slug, (login_page, challenge_page) in fixtures.items():
         _path, document = local_templates()[slug]
         patterns = [
-            assertion["re"]
+            rendered_rule_pattern(assertion["re"])
             for assertion in document[0]["rule"]["failed_asserts"]
         ]
-        assert any(re.search(pattern, login_page, re.S) for pattern in patterns), slug
-        assert any(
-            re.search(pattern, challenge_page, re.S) for pattern in patterns
-        ), slug
+        assert any(pattern.search(login_page) for pattern in patterns), slug
+        assert any(pattern.search(challenge_page) for pattern in patterns), slug
 
 
 def test_smzdm_acquires_a_token_before_signing_in():
@@ -720,6 +722,25 @@ def test_smzdm_error_assertions_ignore_zero_but_reject_nonzero_codes():
         assert not any(re.search(pattern, payload) for pattern in patterns), payload
     for payload in ('{"error_code":11111}', '{"error_code":"11111"}'):
         assert any(re.search(pattern, payload) for pattern in patterns), payload
+
+
+def test_smzdm_login_and_challenge_messages_win_over_generic_error_code():
+    path, document = local_templates()["smzdm-daily-signin"]
+    for step in document[:2]:
+        assertions = step["rule"]["failed_asserts"]
+        compiled = [
+            rendered_rule_pattern(assertion["re"]) for assertion in assertions
+        ]
+        for payload, expected in (
+            ('{"error_code":11111,"error_msg":"请登录"}', "请登录"),
+            ('{"error_code":11111,"error_msg":"验证码"}', "验证码"),
+        ):
+            first = next(
+                assertion["re"]
+                for assertion, pattern in zip(assertions, compiled)
+                if pattern.search(payload)
+            )
+            assert expected in first, (path, payload, first)
 
 
 def test_smzdm_unicode_log_step_uses_the_handler_content_parameter():
@@ -1003,6 +1024,26 @@ def test_bookmarkmars_rejects_login_and_challenge_pages():
 
     assert success.search(html), path
     assert not any(pattern.search(html) for pattern in failed), path
+    wrapped_username_page = (
+        '<a href="/web/logout">退出</a>'
+        '<div id="about-info">'
+        '<div class="row basic-info"><div>用户名：'
+        '<span id="username">tester</span>'
+        '<a id="edit-username" href="/web/ucenter/edit">编辑</a>'
+        "</div></div></div>"
+    )
+    assert success.search(wrapped_username_page), path
+    assert not any(
+        pattern.search(wrapped_username_page) for pattern in failed
+    ), path
+    empty_username_page = (
+        '<a href="/web/logout">退出</a>'
+        '<div id="about-info">'
+        '<div class="row basic-info"><div>用户名：'
+        '<span id="username">   </span>'
+        "</div></div></div>"
+    )
+    assert success.search(empty_username_page) is None, path
     normal_page_with_cloudflare_assets = (
         '<a href="/web/logout">退出</a>'
         '<div id="about-info">'
@@ -1021,6 +1062,214 @@ def test_bookmarkmars_rejects_login_and_challenge_pages():
         "请登录后继续",
     ):
         assert any(pattern.search(page) for pattern in failed), (path, page)
+
+
+def test_right_forum_separates_login_and_challenge_failures():
+    path, document = local_templates()["right-forum-daily-signin"]
+    login_page = (
+        '<form id="lsform"><input name="username"></form>'
+        '<a href="member.php?mod=logging&action=login">登录</a>'
+    )
+    challenge_page = (
+        '<title>Just a moment...</title>'
+        '<div id="challenge-form"></div>安全验证 验证码'
+    )
+    login_markers = (
+        "您需要登录",
+        "请先登录",
+        "action=login",
+        "mod=logging",
+        "id=[\"']lsform[\"']",
+        "name=[\"']username[\"']",
+    )
+    challenge_markers = (
+        "验证码",
+        "人机验证",
+        "安全检查",
+        "Just a moment",
+        "Cloudflare",
+        "challenge-form",
+    )
+
+    for step in document[:3]:
+        failed = [
+            (index, item["re"], rendered_rule_pattern(item["re"]))
+            for index, item in enumerate(step["rule"]["failed_asserts"])
+            if item.get("from") == "content"
+        ]
+        login_matches = [
+            (index, assertion_re)
+            for index, assertion_re, pattern in failed
+            if pattern.search(login_page)
+        ]
+        challenge_matches = [
+            (index, assertion_re)
+            for index, assertion_re, pattern in failed
+            if pattern.search(challenge_page)
+        ]
+
+        assert login_matches, path
+        assert all(
+            not any(marker in assertion_re for marker in challenge_markers)
+            for _index, assertion_re in login_matches
+        ), (path, login_matches)
+        assert challenge_matches, path
+        assert all(
+            not any(marker in assertion_re for marker in login_markers)
+            for _index, assertion_re in challenge_matches
+        ), (path, challenge_matches)
+        assert min(index for index, _ in challenge_matches) < min(
+            index for index, _ in login_matches
+        ), path
+
+
+def test_local_failed_assertions_keep_challenge_login_and_business_reasons_separate():
+    challenge_markers = (
+        "验证码",
+        "人机验证",
+        "安全检查",
+        "安全验证",
+        "滑块",
+        "captcha",
+        "Just a moment",
+        "Cloudflare",
+        "challenge-form",
+        "cf-chl-",
+        "__cf_chl_",
+        "WZWS",
+        "Please enable JavaScript",
+        "极验",
+        "Geetest",
+        "access_review",
+    )
+    login_markers = (
+        "请登录",
+        "未登录",
+        "登录失效",
+        "登录过期",
+        "登录已过期",
+        "登录超时",
+        "登录已超时",
+        "重新登录",
+        "账号未登录",
+        "登录状态失效",
+        "登录后",
+        "action=login",
+        "mod=logging",
+        "lsform",
+        "username",
+        "isLogin",
+        "用户登录页面",
+        "请在登[陆录]账号后",
+    )
+    business_markers = (
+        "签到失败",
+        "操作失败",
+        "系统错误",
+        "未定义操作",
+        "非法字符",
+        r"异常请求(?!验证)",
+        "签名失败",
+        "签名错误",
+        "密码错误",
+        "密码空",
+        "登录失败",
+        "次数过多",
+        "请稍后再试",
+        "账号被",
+        "禁止访问",
+        "表单验证",
+        "抱歉",
+        "Not Found",
+        "回复需要审核",
+        "等待审核",
+        "审核后显示",
+        "两次回复间隔",
+        "请不要重复",
+        "不在允许签到时间",
+        "签到时间还未开始",
+        "formhash.*(?:无效|错误)",
+        "\"code\"\\s*:\\s*-[1-9]\\d*",
+    )
+    marker_groups = (
+        ("challenge", challenge_markers),
+        ("login", login_markers),
+        ("business", business_markers),
+    )
+
+    for slug, (path, document) in local_templates().items():
+        for step_index, step in enumerate(document):
+            assertions = (step.get("rule") or {}).get("failed_asserts") or []
+            categorized = {}
+            content_indices = []
+            status_indices = []
+            for assertion_index, assertion in enumerate(assertions):
+                source = assertion.get("from")
+                if source == "status":
+                    status_indices.append(assertion_index)
+                    continue
+                if source != "content":
+                    continue
+                content_indices.append(assertion_index)
+                pattern = str(assertion.get("re") or "")
+                categories = [
+                    name
+                    for name, markers in marker_groups
+                    if any(re.search(marker, pattern) for marker in markers)
+                ]
+                assert len(categories) <= 1, (
+                    slug,
+                    path,
+                    step_index,
+                    assertion_index,
+                    categories,
+                    pattern,
+                )
+                if categories:
+                    categorized.setdefault(categories[0], []).append(
+                        assertion_index
+                    )
+
+            for earlier, later in (
+                ("challenge", "login"),
+                ("challenge", "business"),
+                ("login", "business"),
+            ):
+                earlier_indices = categorized.get(earlier) or []
+                later_indices = categorized.get(later) or []
+                if earlier_indices and later_indices:
+                    assert max(earlier_indices) < min(later_indices), (
+                        slug,
+                        path,
+                        step_index,
+                        earlier,
+                        later,
+                    )
+
+            if status_indices:
+                assert not content_indices or max(content_indices) < min(
+                    status_indices
+                ), (slug, path, step_index)
+
+
+def test_local_failed_assertions_compile():
+    for slug, (path, document) in local_templates().items():
+        for step_index, step in enumerate(document):
+            for assertion_index, assertion in enumerate(
+                (step.get("rule") or {}).get("failed_asserts") or []
+            ):
+                try:
+                    rendered_rule_pattern(assertion["re"])
+                except re.error as error:
+                    raise AssertionError(
+                        (
+                            slug,
+                            path,
+                            step_index,
+                            assertion_index,
+                            assertion["re"],
+                        )
+                    ) from error
 
 
 def test_local_templates_do_not_use_bare_cdn_cgi_challenge_marker():
