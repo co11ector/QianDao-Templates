@@ -1272,6 +1272,60 @@ def test_local_failed_assertions_compile():
                     ) from error
 
 
+def test_local_login_link_assertions_ignore_script_strings_and_match_real_login():
+    slugs = (
+        "ymlyhd-daily-signin",
+        "right-forum-daily-signin",
+        "huorong-forum-daily-login",
+        "3dm-daily-login-reward",
+        "pcbeta-daily-login",
+        "hdduck-daily-signin",
+        "gangzhitang-daily-signin",
+        "lwgod",
+        "10001-daily-login",
+    )
+    script_only_html = (
+        '<div class="forum">欢迎回来，会员</div>'
+        '<script>'
+        'var loginUrl = "member.php?mod=logging&amp;action=login";'
+        'var plain = "action=login";'
+        'var rawUrl = "https://example.test/member.php?mod=logging&action=login";'
+        'const link = "href=\\"https://example.test/?redirect=action=login\\"";'
+        "</script>"
+    )
+    real_login_link = '<a href="member.php?mod=logging&amp;action=login">登录</a>'
+    real_login_form = '<form id="lsform"><input name="username"></form>'
+
+    for slug in slugs:
+        path, document = local_templates()[slug]
+        saw_login_assertion = False
+        for step in document:
+            for assertion in (step.get("rule") or {}).get("failed_asserts") or []:
+                if assertion.get("from") not in (None, "content"):
+                    continue
+                pattern = assertion.get("re") or ""
+                if "action=login" not in pattern:
+                    continue
+                saw_login_assertion = True
+                compiled = rendered_rule_pattern(pattern)
+                assert compiled.search(script_only_html) is None, (
+                    slug,
+                    path,
+                    pattern,
+                )
+                assert compiled.search(real_login_link) is not None, (
+                    slug,
+                    path,
+                    pattern,
+                )
+                assert compiled.search(real_login_form) is not None, (
+                    slug,
+                    path,
+                    pattern,
+                )
+        assert saw_login_assertion, slug
+
+
 def test_local_templates_do_not_use_bare_cdn_cgi_challenge_marker():
     for slug, (path, document) in local_templates().items():
         for step in document:
